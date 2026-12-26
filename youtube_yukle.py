@@ -104,6 +104,7 @@ if __name__ == "__main__":
         raise SystemExit("Paylaşılacak video kalmadı.")
     yt = None if arg.kuru else giris()
     okuyan = okuyanlar()
+    hatali = []
     for f in secilen:
         if arg.kuru:
             print("yüklenecek:", f.name)
@@ -124,10 +125,14 @@ if __name__ == "__main__":
                 print("instagram:", reels(os.environ["VIDEO_URL_TABANI"] + f.relative_to(KOK).as_posix(), ack))
             except Exception as e:  # YouTube'a gitti ve kaydedildi; Instagram hatası tekrar yüklemeye yol açmasın
                 print("INSTAGRAM HATASI:", e)
+                hatali.append("Instagram")
         if os.environ.get("TIKTOK_REFRESH_TOKEN"):  # TikTok da ayarlıysa aynı videoyu paylaş
             from tiktok_yukle import video
             try:
                 print("tiktok:", video(f, ack))
             except Exception as e:  # aynı gerekçe: hata YouTube kaydını bozmasın
                 print("TIKTOK HATASI:", e)
+                hatali.append("TikTok")
         f.unlink()  # paylaşıldı, saklamaya gerek yok
+    if hatali:  # iş kırmızı bitsin ki GitHub haber versin; kayıt adımı always() olduğu için yine çalışır
+        raise SystemExit("Paylaşılamayan yer: " + ", ".join(hatali))
