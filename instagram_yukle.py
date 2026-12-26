@@ -19,11 +19,13 @@ def reels(video_url, aciklama, kapak=KAPAK_MS):
         "access_token": tok}, timeout=60)
     kontrol(r)
     kap = r.json()["id"]
+    hata = 0
     for _ in range(60):  # video işlenene kadar bekle (en fazla ~10 dk)
-        d = requests.get(f"{API}/{kap}", params={"fields": "status_code", "access_token": tok}, timeout=60).json()
+        d = requests.get(f"{API}/{kap}", params={"fields": "status_code,status", "access_token": tok}, timeout=60).json()
         if d.get("status_code") == "FINISHED":
             break
-        if d.get("status_code") in ("ERROR", "EXPIRED"):
+        hata += d.get("status_code") == "ERROR"  # Instagram bazen geçici ERROR deyip sonra FINISHED oluyor (26 Ara 2026)
+        if hata >= 18 or d.get("status_code") == "EXPIRED":  # ~3 dk düzelmezse gerçek hatadır
             raise RuntimeError(f"Instagram video işleme hatası: {d}")
         time.sleep(10)
     else:
