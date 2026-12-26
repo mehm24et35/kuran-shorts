@@ -12,10 +12,10 @@ def kontrol(r):  # raise_for_status ile aynı, ama Instagram'ın hata gerekçesi
         raise RuntimeError(f"{r.status_code} {r.url.split('?')[0]} -> {r.text[:500]}")
 
 
-def reels(video_url, aciklama):
+def reels(video_url, aciklama, kapak=KAPAK_MS):
     uid, tok = os.environ["IG_USER_ID"], os.environ["IG_TOKEN"]
     r = requests.post(f"{API}/{uid}/media", data={
-        "media_type": "REELS", "video_url": video_url, "caption": aciklama, "thumb_offset": KAPAK_MS,
+        "media_type": "REELS", "video_url": video_url, "caption": aciklama, "thumb_offset": kapak,
         "access_token": tok}, timeout=60)
     kontrol(r)
     kap = r.json()["id"]

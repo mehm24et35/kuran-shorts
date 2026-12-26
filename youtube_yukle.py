@@ -6,7 +6,7 @@ Kullanım:
   python youtube_yukle.py --adet 1 --kuru # yüklemeden ne yükleneceğini göster
 Paylaşılanlar paylasilan.csv'ye yazılır, bir daha yüklenmez.
 """
-import argparse, csv, datetime, os, re
+import argparse, csv, datetime, itertools, os, re
 from pathlib import Path
 
 from google.auth.transport.requests import Request
@@ -16,7 +16,7 @@ from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
 
 KOK = Path(__file__).parent
-CIKTI, KAYIT, PAYLASILAN = KOK / "cikti", KOK / "kayit.csv", KOK / "paylasilan.csv"
+CIKTI, KAYIT, PAYLASILAN, POV = KOK / "cikti", KOK / "kayit.csv", KOK / "paylasilan.csv", KOK / "pov.csv"
 SCOPES = ["https://www.googleapis.com/auth/youtube.upload"]
 YT_NEREDEN = "📖 Kıraatin tamamı kanalımızda."
 IG_NEREDEN = "📖 Kıraatin tamamı biyografimizdeki linkte."
@@ -42,6 +42,9 @@ def giris():
 SURE_SIRASI = ["Bakara", "Al-iImran", "Nisa", "Maide"]  # mushaf sırası; listede olmayanlar sona, alfabetik (yeni sure gelince ekle)
 
 
+SURE_ADI = {"Al-iImran": "Âl-i İmrân", "Maide": "Mâide"}  # başlık ve açıklamada görünen ad
+
+
 def sira(ad):  # "Nisa_103-105" -> (1, "Nisa", 103)
     sure, ayet = ad.split("_", 1)
     s = SURE_SIRASI.index(sure) if sure in SURE_SIRASI else len(SURE_SIRASI)
@@ -55,6 +58,22 @@ def okuyanlar():
         return {r["dosya"]: r["okuyan"] for r in csv.DictReader(f)}
 
 
+def povlar():  # {"Bakara_255_pov": "POV cümlesi"}; dosyadaki sıra paylaşım sırasıdır
+    with POV.open(encoding="utf-8") as f:
+        return {r["dosya"]: r["cumle"] for r in csv.DictReader(f)}
+
+
+def metin(ad, nereden):  # videonun (başlık, açıklama) çifti
+    cumle = povlar().get(ad)
+    asil = ad.removesuffix("_pov")
+    sure, ayetler = asil.split("_", 1)
+    okuyan = okuyanlar().get(asil, "Muhammad Al-Luhaidan")
+    ack = ACIKLAMA.format(sure=SURE_ADI.get(sure, sure), ayetler=ayetler, okuyan=okuyan, etiket=sure.lower().replace("-", "") + "suresi", nereden=nereden)
+    if cumle:
+        return f"{cumle} | {SURE_ADI.get(sure, sure)} {ayetler} #shorts", f"POV: {cumle}\n\n{ack}"
+    return f"{sure} Suresi {ayetler}. Ayet | {okuyan} #shorts"[:100], ack
+
+
 def paylasilanlar():
     if not PAYLASILAN.exists():
         return set()
@@ -62,18 +81,22 @@ def paylasilanlar():
         return {r["dosya"] for r in csv.DictReader(f)}
 
 
-def bekleyenler():
+def bekleyenler():  # POV'lular ile normaller dönüşümlü: günde iki paylaşımın biri POV olur
     yapilan = paylasilanlar()
     dosyalar = [f for f in CIKTI.rglob("*.mp4") if not f.name.endswith(".yarim.mp4") and f.stem not in yapilan]
-    return sorted(dosyalar, key=lambda f: sira(f.stem))
+    pov = [f for ad in povlar() for f in dosyalar if f.stem == ad]
+    normal = sorted((f for f in dosyalar if f not in pov), key=lambda f: sira(f.stem))
+    son = PAYLASILAN.read_text(encoding="utf-8").strip().rsplit("\n", 1)[-1] if PAYLASILAN.exists() else ""
+    ilk, ikinci = (normal, pov) if "_pov," in son else (pov, normal)
+    return [f for cift in itertools.zip_longest(ilk, ikinci) for f in cift if f]
 
 
-def yukle(yt, f, okuyan, gizlilik):
-    sure, ayetler = f.stem.split("_", 1)
+def yukle(yt, f, gizlilik):
+    baslik, ack = metin(f.stem, YT_NEREDEN)
     govde = {
         "snippet": {
-            "title": f"{sure} Suresi {ayetler}. Ayet | {okuyan} #shorts"[:100],
-            "description": ACIKLAMA.format(sure=sure, ayetler=ayetler, okuyan=okuyan, etiket=sure.lower() + "suresi", nereden=YT_NEREDEN),
+            "title": baslik,
+            "description": ack,
             "categoryId": "22",
         },
         "status": {"privacyStatus": gizlilik, "selfDeclaredMadeForKids": False},
@@ -88,6 +111,7 @@ def yukle(yt, f, okuyan, gizlilik):
 if __name__ == "__main__":
     assert sira("Nisa_103-105") == (2, "Nisa", 103) and sira("Bakara_102") == (0, "Bakara", 102)
     assert sorted(["Maide_1", "Al-iImran_1", "Nisa_9", "Bakara_9"], key=sira) == ["Bakara_9", "Al-iImran_1", "Nisa_9", "Maide_1"]
+    assert all(len(metin(ad, "")[0]) <= 100 for ad in povlar()) and metin("Bakara_255", "")[0].startswith("Bakara Suresi 255. Ayet")
     a = argparse.ArgumentParser()
     a.add_argument("--giris", action="store_true")
     a.add_argument("--adet", type=int, default=1)
@@ -103,13 +127,12 @@ if __name__ == "__main__":
     if not secilen:
         raise SystemExit("Paylaşılacak video kalmadı.")
     yt = None if arg.kuru else giris()
-    okuyan = okuyanlar()
     hatali = []
     for f in secilen:
         if arg.kuru:
-            print("yüklenecek:", f.name)
+            print("yüklenecek:", f.name, "|", metin(f.stem, IG_NEREDEN)[0])
             continue
-        vid = yukle(yt, f, okuyan.get(f.stem, ""), arg.gizlilik)
+        vid = yukle(yt, f, arg.gizlilik)
         yeni = not PAYLASILAN.exists()
         with PAYLASILAN.open("a", newline="", encoding="utf-8") as g:
             w = csv.writer(g)
@@ -117,12 +140,12 @@ if __name__ == "__main__":
                 w.writerow(["tarih", "dosya", "youtube_id"])
             w.writerow([datetime.date.today(), f.stem, vid])
         print("yüklendi:", f.name, "https://youtube.com/shorts/" + vid)
-        sure, ayetler = f.stem.split("_", 1)
-        ack = ACIKLAMA.format(sure=sure, ayetler=ayetler, okuyan=okuyan.get(f.stem, ""), etiket=sure.lower() + "suresi", nereden=IG_NEREDEN)
+        _, ack = metin(f.stem, IG_NEREDEN)
+        kapak = {"kapak": 3800} if f.stem in povlar() else {}  # POV'da kapak: yüz kameraya bakıyor, yazı ekranda
         if os.environ.get("IG_TOKEN"):  # Instagram da ayarlıysa aynı videoyu Reels olarak paylaş
             from instagram_yukle import reels
             try:
-                print("instagram:", reels(os.environ["VIDEO_URL_TABANI"] + f.relative_to(KOK).as_posix(), ack))
+                print("instagram:", reels(os.environ["VIDEO_URL_TABANI"] + f.relative_to(KOK).as_posix(), ack, **kapak))
             except Exception as e:  # YouTube'a gitti ve kaydedildi; Instagram hatası tekrar yüklemeye yol açmasın
                 print("INSTAGRAM HATASI:", e)
                 hatali.append("Instagram")

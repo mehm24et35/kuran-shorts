@@ -1,14 +1,19 @@
 """Instagram anahtarını (60 gün ömürlü) GitHub'daki IG_TOKEN'a yazar ve süresi dolmadan yeniler. Anahtarı ekrana basmaz.
-python ig_anahtar.py --yeni   : panodaki yeni anahtarı alır (Meta'da "Generate token" > kopyala, sonra bunu çalıştır)
+python ig_anahtar.py --yeni   : sıfırdan yeni anahtar alır; ekrandaki iki şeyi kopyalaman yeter, panodan kendisi okur
+                                (Meta'nın "Generate token" penceresi beyaz kaldığı için o pencereyi atlar)
 python ig_anahtar.py          : kayıtlı anahtarı 60 gün uzatır (Windows Görev Zamanlayıcı haftada bir çalıştırır)"""
-import datetime, subprocess, sys
+import datetime, re, subprocess, sys, time, urllib.parse
 from pathlib import Path
 import requests
 
 KOK = Path(__file__).parent
 DOSYA = KOK / "instagram.token"  # .gitignore'da
 HESAP = "miskatulfurkan"
+CHROME = "C:/Program Files/Google/Chrome/Application/chrome.exe"  # Instagram girişi Chrome'da; varsayılan tarayıcı Opera
 API = "https://graph.instagram.com"
+UYGULAMA = "1825479035252059"  # Meta > Kuran Shorts Paylasim > Instagram app ID
+DONUS = "https://mehm24et35.github.io/kuran-shorts/tiktok_donus.html"  # gelen kodu ekrana yazan sayfa
+IZIN = "instagram_business_basic,instagram_business_content_publish,instagram_business_manage_insights"
 
 
 def iste(yol, **p):
@@ -18,10 +23,29 @@ def iste(yol, **p):
     return r.json()
 
 
+def panodan(kalip, ne):
+    print(f"Bekliyorum: {ne} kopyala...", flush=True)
+    for _ in range(600):  # 10 dakika
+        m = re.fullmatch(kalip, subprocess.run(["powershell", "-NoProfile", "-Command", "Get-Clipboard"],
+                                               capture_output=True, text=True, errors="replace").stdout.strip())
+        if m:
+            print("  alındı.", flush=True)
+            return m[0]
+        time.sleep(1)
+    raise SystemExit("10 dakikada kopyalanmadı, hiçbir şey değişmedi. Tekrar çalıştırabilirsin.")
+
+
 if "--yeni" in sys.argv:
-    tok = subprocess.run(["powershell", "-NoProfile", "-Command", "Get-Clipboard"], capture_output=True, text=True).stdout.strip()
-    if not tok.startswith("IG") or len(tok) < 80 or any(c.isspace() for c in tok):
-        raise SystemExit("Panoda Instagram anahtarı yok. Meta sayfasında anahtarı kopyalayıp tekrar çalıştır.")
+    sir = panodan(r"[0-9a-f]{32}", "Meta sayfasında 'Instagram app secret' yanındaki Show'a basıp çıkan değeri")
+    subprocess.Popen([CHROME, "https://www.instagram.com/oauth/authorize?" + urllib.parse.urlencode(
+        {"client_id": UYGULAMA, "redirect_uri": DONUS, "response_type": "code", "scope": IZIN})])
+    kod = panodan(r"(?!IG)[\w-]{60,}", "açılan sayfada Allow de, sonra ekranda çıkan kodu")
+    r = requests.post("https://api.instagram.com/oauth/access_token", timeout=60, data={
+        "client_id": UYGULAMA, "client_secret": sir, "grant_type": "authorization_code", "redirect_uri": DONUS, "code": kod})
+    if not r.ok:
+        raise SystemExit(f"Instagram {r.status_code}: {r.text[:300]}")
+    tok = iste("access_token", grant_type="ig_exchange_token", client_secret=sir, access_token=r.json()["access_token"])["access_token"]
+    subprocess.run(["powershell", "-NoProfile", "-Command", "Set-Clipboard -Value ' '"])  # sır panoda kalmasın
 else:
     tok = DOSYA.read_text().strip()
 
