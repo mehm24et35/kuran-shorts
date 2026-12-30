@@ -81,9 +81,13 @@ def paylasilanlar():
         return {r["dosya"] for r in csv.DictReader(f)}
 
 
+POV_ACIK = False  # kullanıcı 30 Ara 2026'da POV'luların paylaşımını durdurdu; True olunca kaldığı yerden sürer
+
+
 def bekleyenler():  # POV'lular ile normaller dönüşümlü: günde iki paylaşımın biri POV olur
     yapilan = paylasilanlar()
-    dosyalar = [f for f in CIKTI.rglob("*.mp4") if not f.name.endswith(".yarim.mp4") and f.stem not in yapilan]
+    dosyalar = [f for f in CIKTI.rglob("*.mp4") if not f.name.endswith(".yarim.mp4") and f.stem not in yapilan
+                and (POV_ACIK or not f.stem.endswith("_pov"))]
     pov = [f for ad in povlar() for f in dosyalar if f.stem == ad]
     normal = sorted((f for f in dosyalar if f not in pov), key=lambda f: sira(f.stem))
     son = PAYLASILAN.read_text(encoding="utf-8").strip().rsplit("\n", 1)[-1] if PAYLASILAN.exists() else ""
